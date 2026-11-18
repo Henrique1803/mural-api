@@ -8,7 +8,7 @@ implementação e análise crítica de um pipeline DevSecOps.
 
 ## Tecnologias
 
-- Java 17, Spring Boot 3.5 (Web, Security, OAuth2 Resource Server, Data JPA, Validation, Actuator)
+- Java 17, Spring Boot 4.1 (Web MVC, Security, OAuth2 Resource Server, Data JPA, Validation, Actuator)
 - PostgreSQL 15
 - Autenticação JWT assinada com RSA (chaves geradas localmente, fora do repositório)
 - Docker / Docker Compose
@@ -66,11 +66,35 @@ Os testes de integração sobem a aplicação completa contra um container `post
 de ponta a ponta, autorização por objeto (BOLA), adulteração de JWT, unicidade no banco e cadastros concorrentes.
 As chaves JWT dos testes são geradas a cada execução; nenhuma chave é versionada.
 
+## Pipeline DevSecOps
+
+O workflow [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) roda em push para `main`,
+em pull requests e manualmente:
+
+| Job | Ferramenta | O que analisa |
+|---|---|---|
+| `build-test` | Maven, npm | Testes unitários e de integração, build do front e SBOM CycloneDX do backend |
+| `secrets` | Gitleaks | Histórico git completo (todas as refs) |
+| `sast` | Semgrep | Código Java e TypeScript |
+| `sca` | Trivy | SBOM do backend e `package-lock.json` do front (separando dependências de desenvolvimento) |
+| `iac` | Trivy config | Dockerfile |
+| `security-gate` | [`security/gate.py`](security/gate.py) | Aplica a política de bloqueio e publica o resumo da execução |
+
+Os scanners não falham por encontrar problemas: só o `security-gate` decide, com base em
+[`security/policy.toml`](security/policy.toml) (severidades que bloqueiam por categoria e cobertura mínima) e
+[`security/exceptions.toml`](security/exceptions.toml) (exceções justificadas, com prazo de validade).
+Relatório ausente ou inválido, job de análise com erro, cobertura abaixo do mínimo ou exceção mal preenchida é
+tratado como **falha operacional** e reprova a execução (fail-closed).
+As ferramentas são instaladas em versão fixa com conferência de SHA-256
+([`scripts/ci/instalar-ferramenta.sh`](scripts/ci/instalar-ferramenta.sh)) e as actions são fixadas por SHA.
+
 ## Decisões de segurança já presentes
 
 - Nenhum segredo versionado: chaves JWT em `keys/` e senhas em `.env`, ambos no `.gitignore` e no `.dockerignore`.
 - Sem credencial padrão de administrador: o admin só é criado se `ADMIN_USERNAME`/`ADMIN_PASSWORD` forem definidos.
 - Autorização por objeto no backend para exclusão de recados (coberta por testes unitários).
 - Respostas nunca expõem o hash da senha; erros sem stack trace.
-- Container sem root, com sistema de arquivos somente leitura, sem capabilities e com `no-new-privileges`.
+- Containers da aplicação e do banco sem root, com sistema de arquivos somente leitura, sem capabilities e com
+  `no-new-privileges`; imagens base fixadas por digest. A imagem do banco ([`db/Dockerfile`](db/Dockerfile)) inicia
+  direto como `postgres` e não inclui o `gosu`.
 - Banco acessível só pela rede interna do compose; API publicada apenas em `127.0.0.1`.
