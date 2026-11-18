@@ -1,19 +1,21 @@
 # Ambiente local/de teste. Valores sensíveis vêm do arquivo .env (gerado por scripts/preparar-ambiente.sh).
 services:
   db:
-    image: postgres:15-alpine
+    build: ./db
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - db-data:/var/lib/postgresql/data
-    # Sem "ports": o banco só é acessível pela rede interna do compose
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 5s
-      timeout: 3s
-      retries: 10
+    # Sem "ports": o banco só é acessível pela rede interna do compose. Healthcheck definido no db/Dockerfile.
+    # A imagem já inicia como o usuário postgres (ver db/Dockerfile): sem root e sem capabilities
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
 
