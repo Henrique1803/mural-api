@@ -1,0 +1,243 @@
+# Pipeline DevSecOps da mural-api
+#
+# Cada análise roda em um job próprio e publica o relatório bruto como artefato. Os scanners
+# são configurados para NÃO falhar quando encontram problemas (exit code 0 em achados): quem
+# decide aprovar ou bloquear é o job "security-gate", a partir da política versionada em
+# security/. Um job de análise só falha quando a própria ferramenta não consegue executar,
+# e isso é tratado como falha operacional, nunca como "zero achados".
+#
+# Endurecimento do próprio pipeline:
+#   - token do GITHUB com permissão mínima (contents: read) e sem persistir credenciais no checkout;
+#   - actions de terceiros fixadas por SHA de commit (comentário indica a tag correspondente);
+#   - ferramentas em versão fixa, baixadas com conferência de SHA-256 (scripts/ci/instalar-ferramenta.sh)
+#     ou imagem fixada por digest;
+#   - nenhum secret do repositório é usado: chaves e senhas de teste são geradas durante o job;
+#   - timeout em todos os jobs.
+
+name: DevSecOps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devsecops-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CYCLONEDX_MAVEN_VERSION: 2.9.3
+
+jobs:
+  build-test:
+    name: Build e testes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Testes unitários e de integração (Testcontainers)
+        run: mvn -B -ntp verify
+
+      - name: SBOM do backend (CycloneDX, dependências de runtime)
+        # O escopo de teste fica de fora por padrão: o SBOM descreve o que vai para produção.
+        run: >
+          mvn -B -ntp -DskipTests
+          "org.cyclonedx:cyclonedx-maven-plugin:${CYCLONEDX_MAVEN_VERSION}:makeBom"
+          -DoutputFormat=json -DoutputName=sbom-backend
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build do front-end
+        working-directory: frontend
+        # --ignore-scripts: scripts de instalação de dependências não são executados
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Publicar SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-backend
+          path: target/sbom-backend.json
+          if-no-files-found: error
+
+      - name: Publicar relatórios de teste em caso de falha
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relatorios-de-teste
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+          if-no-files-found: ignore
+
+  secrets:
+    name: Secret detection (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # histórico completo: segredos removidos em commits antigos continuam expostos
+          persist-credentials: false
+
+      - name: Instalar Gitleaks
+        run: scripts/ci/instalar-ferramenta.sh gitleaks
+
+      - name: Varredura do histórico git
+        run: |
+          mkdir -p relatorios
+          git rev-list --all --count > relatorios/gitleaks-commits.txt
+          gitleaks git . --log-opts="--all" --redact --no-banner \
+            --report-format json --report-path relatorios/gitleaks.json \
+            --exit-code 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relatorio-secrets
+          path: relatorios/
+          if-no-files-found: ignore
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep@sha256:2e45517a85e13a9cca14a2a00df6bb48affd66b8ebfae1b0991cd57578362fb0 # 1.183.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Análise estática (Java e TypeScript)
+        # Pacotes de regras do registro do Semgrep, baixados a cada execução.
+        # --metrics=off: nenhum dado sobre o código é enviado como telemetria.
+        run: |
+          mkdir -p relatorios
+          semgrep scan \
+            --config p/security-audit \
+            --config p/owasp-top-ten \
+            --config p/java \
+            --config p/typescript \
+            --config p/react \
+            --metrics=off --json --output relatorios/semgrep.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relatorio-sast
+          path: relatorios/
+          if-no-files-found: ignore
+
+  sca:
+    name: SCA (SBOM + Trivy)
+    needs: build-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Baixar SBOM gerado no build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-backend
+          path: sbom
+
+      - name: Instalar Trivy
+        run: scripts/ci/instalar-ferramenta.sh trivy
+
+      - name: Vulnerabilidades no backend (a partir do SBOM)
+        run: |
+          mkdir -p relatorios
+          trivy sbom --format json --output relatorios/trivy-sca-backend.json --exit-code 0 sbom/sbom-backend.json
+
+      - name: Vulnerabilidades no front-end (package-lock.json)
+        # Inclui devDependencies e lista todos os pacotes: o gate usa a marcação "Dev" para
+        # separar o que vai para o bundle do que só roda na máquina de build.
+        run: >
+          trivy fs --scanners vuln --include-dev-deps --list-all-pkgs
+          --format json --output relatorios/trivy-sca-frontend.json --exit-code 0 frontend
+
+      - name: Incluir SBOM nos relatórios
+        run: cp sbom/sbom-backend.json relatorios/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relatorio-sca
+          path: relatorios/
+          if-no-files-found: ignore
+
+  iac:
+    name: IaC (Trivy config)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar Trivy
+        run: scripts/ci/instalar-ferramenta.sh trivy
+
+      - name: Configuração de infraestrutura (Dockerfile)
+        run: |
+          mkdir -p relatorios
+          trivy config --format json --output relatorios/trivy-iac.json --exit-code 0 .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relatorio-iac
+          path: relatorios/
+          if-no-files-found: ignore
+
+  security-gate:
+    name: Security gate
+    needs: [build-test, secrets, sast, sca, iac]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Reunir relatórios
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: relatorio-*
+          path: relatorios
+          merge-multiple: true
+
+      - name: Consolidar achados
+        env:
+          RESULTADO_JOBS: ${{ toJSON(needs) }}
+        run: python3 security/gate.py --relatorios relatorios --saida relatorios/achados.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: achados-consolidados
+          path: relatorios/achados.json
+          if-no-files-found: ignore
