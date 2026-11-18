@@ -1,0 +1,21 @@
+# Regra própria: CSRF desabilitado no Spring Security.
+# A regra pública java.spring.security.audit.spring-csrf-disabled só reconhece a forma antiga
+# http.csrf().disable(); a DSL com lambda (Spring Security 6+) passava sem alerta (falso negativo).
+# Casos de teste: spring-csrf-desabilitado.java (semgrep --test security/semgrep).
+rules:
+  - id: spring-csrf-desabilitado
+    languages: [java]
+    severity: WARNING
+    message: >-
+      A proteção contra CSRF do Spring Security foi desabilitada. Isso só é aceitável quando a
+      aplicação não usa cookies de sessão para autenticar (por exemplo, API stateless com token no
+      cabeçalho Authorization). Confirme o contexto e registre a justificativa.
+    metadata:
+      cwe: "CWE-352: Cross-Site Request Forgery (CSRF)"
+      owasp: "A01:2021 - Broken Access Control"
+      category: security
+    pattern-either:
+      - pattern: $HTTP.csrf().disable()
+      - pattern: $HTTP.csrf($C -> $C.disable())
+      - pattern: $HTTP.csrf(AbstractHttpConfigurer::disable)
+      - pattern: $HTTP.csrf(CsrfConfigurer::disable)

@@ -137,8 +137,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Testar regras próprias (security/semgrep)
+        # Controle positivo: se a regra deixar de detectar os casos de teste, o job falha
+        # (falha operacional), em vez de o scan seguir "limpo" com uma regra quebrada.
+        run: semgrep --test security/semgrep
+
       - name: Análise estática (Java e TypeScript)
-        # Pacotes de regras do registro do Semgrep, baixados a cada execução.
+        # Pacotes de regras do registro do Semgrep, baixados a cada execução, mais as regras próprias.
+        # O diretório das regras próprias fica fora da varredura (contém casos de teste propositalmente vulneráveis).
         # --metrics=off: nenhum dado sobre o código é enviado como telemetria.
         run: |
           mkdir -p relatorios
@@ -148,6 +154,8 @@ jobs:
             --config p/java \
             --config p/typescript \
             --config p/react \
+            --config security/semgrep \
+            --exclude security/semgrep \
             --metrics=off --json --output relatorios/semgrep.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
