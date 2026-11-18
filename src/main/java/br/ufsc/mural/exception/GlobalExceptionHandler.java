@@ -1,5 +1,6 @@
 package br.ufsc.mural.exception;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -19,6 +20,15 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(UsuarioJaExisteException.class)
 	public ProblemDetail usuarioJaExiste(UsuarioJaExisteException e) {
 		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+	}
+
+	/**
+	 * Violação de restrição do banco (ex.: username único) em requisições concorrentes que passaram pela
+	 * verificação prévia da aplicação. Responde 409 genérico, sem expor nome de constraint ou SQL.
+	 */
+	@ExceptionHandler(DataIntegrityViolationException.class)
+	public ProblemDetail conflitoDeDados() {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Conflito com dados existentes");
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)

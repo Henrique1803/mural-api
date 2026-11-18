@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -73,6 +74,19 @@ class UsuarioControllerTest {
 			mvc.perform(post("/usuarios").contentType(MediaType.APPLICATION_JSON)
 					.content("{\"username\":\"maria\",\"senha\":\"senha-de-teste\"}"))
 					.andExpect(status().isConflict());
+		}
+
+		@Test
+		@DisplayName("deve retornar 409 sem detalhes do banco quando a constraint de unicidade é violada")
+		void deveTratarViolacaoDeConstraint() throws Exception {
+			when(usuarioService.criar(any())).thenThrow(
+					new DataIntegrityViolationException("duplicate key value violates unique constraint \"uk_x\""));
+
+			mvc.perform(post("/usuarios").contentType(MediaType.APPLICATION_JSON)
+					.content("{\"username\":\"maria\",\"senha\":\"senha-de-teste\"}"))
+					.andExpect(status().isConflict())
+					.andExpect(content().string(not(containsString("constraint"))))
+					.andExpect(content().string(not(containsString("duplicate"))));
 		}
 
 		@Test
