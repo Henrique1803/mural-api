@@ -47,6 +47,14 @@ curl -s -X POST http://127.0.0.1:8080/recados -H "Authorization: Bearer $TOKEN" 
 curl -s http://127.0.0.1:8080/recados -H "Authorization: Bearer $TOKEN"
 ```
 
+## Front-end
+
+Em [`frontend/`](frontend/) há uma interface web em React + TypeScript para usar o mural:
+
+```bash
+cd frontend && npm ci && npm run dev   # http://127.0.0.1:5173, com a API já no ar
+```
+
 ## Testes
 
 | Comando | O que roda |
