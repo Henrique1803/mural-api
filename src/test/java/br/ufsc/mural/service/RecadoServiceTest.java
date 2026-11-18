@@ -70,7 +70,7 @@ class RecadoServiceTest {
 		}
 
 		@Test
-		@DisplayName("deve impedir que outro usuário exclua recado alheio (BOLA/IDOR)")
+		@DisplayName("deve impedir que outro usuário exclua recado alheio (BOLA, Broken Object Level Authorization)")
 		void outroUsuarioNaoPodeExcluir() {
 			when(recadoRepository.findById(1L)).thenReturn(Optional.of(recado(1L, basico("maria"), "olá")));
 

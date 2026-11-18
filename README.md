@@ -63,7 +63,7 @@ cd frontend && npm ci && npm run dev   # http://127.0.0.1:5173, com a API já no
 | `mvn verify` | Os anteriores + testes de integração (`*IntegrationTest.java`) com PostgreSQL real via Testcontainers; exige Docker |
 
 Os testes de integração sobem a aplicação completa contra um container `postgres:15-alpine` e cobrem o fluxo
-de ponta a ponta, autorização por objeto (BOLA), adulteração de JWT, unicidade no banco e cadastros concorrentes.
+de ponta a ponta, autorização por objeto (BOLA, *Broken Object Level Authorization*: falha de autorização em nível de objeto), adulteração de JWT, unicidade no banco e cadastros concorrentes.
 As chaves JWT dos testes são geradas a cada execução; nenhuma chave é versionada.
 
 ## Pipeline DevSecOps

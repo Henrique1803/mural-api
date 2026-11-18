@@ -34,7 +34,7 @@ class RecadoFluxoIntegrationTest extends AbstractIntegrationTest {
 	}
 
 	@Test
-	@DisplayName("BOLA: outro usuário não consegue excluir o recado, que continua existindo no banco")
+	@DisplayName("BOLA (Broken Object Level Authorization): outro usuário não consegue excluir o recado, que continua existindo no banco")
 	void outroUsuarioNaoExcluiRecadoAlheio() {
 		String tokenMaria = novoUsuarioAutenticado("maria");
 		String tokenBob = novoUsuarioAutenticado("bob");
@@ -48,7 +48,7 @@ class RecadoFluxoIntegrationTest extends AbstractIntegrationTest {
 	}
 
 	@Test
-	@DisplayName("BOLA: a resposta para recado alheio é igual à de recado inexistente")
+	@DisplayName("BOLA (Broken Object Level Authorization): a resposta para recado alheio é igual à de recado inexistente")
 	void respostaNaoRevelaExistencia() {
 		String tokenMaria = novoUsuarioAutenticado("maria");
 		String tokenBob = novoUsuarioAutenticado("bob");
