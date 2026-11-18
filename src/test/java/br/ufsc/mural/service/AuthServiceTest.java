@@ -5,6 +5,10 @@ import static br.ufsc.mural.support.Fixtures.basico;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.security.KeyPair;
@@ -123,5 +127,19 @@ class AuthServiceTest {
 		assertThatThrownBy(() -> authService.login(new LoginRequest("fantasma", SENHA)))
 				.isInstanceOf(BadCredentialsException.class)
 				.hasMessage("Credenciais inválidas");
+	}
+
+	@Test
+	@DisplayName("deve executar o BCrypt mesmo para usuário inexistente (tempo de resposta não revela cadastro)")
+	void deveCompararHashMesmoSemUsuario() {
+		PasswordEncoder espiao = spy(new BCryptPasswordEncoder(4));
+		var jwk = new RSAKey.Builder(publicKey).privateKey(privateKey).build();
+		var servico = new AuthService(usuarioService, espiao, new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(jwk))),
+				ISSUER, EXPIRACAO);
+		when(usuarioService.buscarPorUsername("fantasma")).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> servico.login(new LoginRequest("fantasma", SENHA)))
+				.isInstanceOf(BadCredentialsException.class);
+		verify(espiao).matches(eq(SENHA), anyString());
 	}
 }
