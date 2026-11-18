@@ -75,7 +75,7 @@ em pull requests e manualmente:
 |---|---|---|
 | `build-test` | Maven, npm | Testes unitários e de integração, build do front e SBOM CycloneDX do backend |
 | `secrets` | Gitleaks | Histórico git completo (todas as refs) |
-| `sast` | Semgrep | Código Java e TypeScript |
+| `sast` | Semgrep | Código Java e TypeScript, com regras do registro e regras próprias testadas ([`security/semgrep`](security/semgrep)) |
 | `sca` | Trivy | SBOM do backend e `package-lock.json` do front (separando dependências de desenvolvimento) |
 | `iac` | Trivy config | Dockerfiles da aplicação e do banco |
 | `dast` | OWASP ZAP, Trivy | API em execução (scan autenticado a partir da especificação OpenAPI) e imagens Docker |
@@ -116,6 +116,9 @@ Limitações conhecidas:
 - Sem credencial padrão de administrador: o admin só é criado se `ADMIN_USERNAME`/`ADMIN_PASSWORD` forem definidos.
 - Autorização por objeto no backend para exclusão de recados (coberta por testes unitários).
 - Respostas nunca expõem o hash da senha; erros sem stack trace.
+- Login com mesma resposta e mesmo tempo para usuário inexistente e senha errada (o BCrypt roda nos dois casos),
+  para não revelar quais nomes estão cadastrados.
+- Entradas com caractere nulo (U+0000), que o PostgreSQL não armazena, são recusadas na validação com 400.
 - Containers da aplicação e do banco sem root, com sistema de arquivos somente leitura, sem capabilities e com
   `no-new-privileges`; imagens base fixadas por digest. A imagem do banco ([`db/Dockerfile`](db/Dockerfile)) inicia
   direto como `postgres` e não inclui o `gosu`.
