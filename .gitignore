@@ -1,0 +1,21 @@
+# Segredos e configuração local
+.env
+keys/
+*.key
+*.pem
+
+# Build
+target/
+HELP.md
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+
+# Saídas locais de ferramentas de segurança
+reports/
