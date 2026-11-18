@@ -1,0 +1,50 @@
+# Ambiente local/de teste. Valores sensíveis vêm do arquivo .env (gerado por scripts/preparar-ambiente.sh).
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Sem "ports": o banco só é acessível pela rede interna do compose
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    build:
+      context: .
+      args:
+        APP_UID: ${APP_UID:-10001}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
+      JWT_PUBLIC_KEY_LOCATION: file:/run/secrets/jwt/app.pub
+      JWT_PRIVATE_KEY_LOCATION: file:/run/secrets/jwt/app.key
+    volumes:
+      - ./keys:/run/secrets/jwt:ro
+    ports:
+      - "127.0.0.1:8080:8080"   # exposto apenas na interface local
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db-data:

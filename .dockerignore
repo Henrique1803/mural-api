@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+keys/
+*.key
+*.pem
+target/
+reports/
+docs/
+*.md
