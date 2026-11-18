@@ -93,6 +93,13 @@ class ValidacaoDtoTest {
 		void deveRecusarLongo() {
 			assertThat(camposInvalidos(new CriarRecadoRequest("a".repeat(281)))).containsExactly("conteudo");
 		}
+
+		@Test
+		@DisplayName("deve recusar recado com caractere nulo (U+0000) e aceitar quebras de linha")
+		void deveRecusarCaractereNulo() {
+			assertThat(camposInvalidos(new CriarRecadoRequest("abc\u0000def"))).containsExactly("conteudo");
+			assertThat(camposInvalidos(new CriarRecadoRequest("linha 1\nlinha 2"))).isEmpty();
+		}
 	}
 
 	@Nested
@@ -103,6 +110,12 @@ class ValidacaoDtoTest {
 		@DisplayName("deve recusar campos em branco")
 		void deveRecusarEmBranco() {
 			assertThat(camposInvalidos(new LoginRequest(" ", ""))).containsExactlyInAnyOrder("username", "senha");
+		}
+
+		@Test
+		@DisplayName("deve recusar username com caractere nulo (U+0000)")
+		void deveRecusarCaractereNulo() {
+			assertThat(camposInvalidos(new LoginRequest("maria\u0000", "senha"))).containsExactly("username");
 		}
 	}
 }

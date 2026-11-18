@@ -2,8 +2,11 @@ package br.ufsc.mural.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -86,5 +89,26 @@ class RecadoFluxoIntegrationTest extends AbstractIntegrationTest {
 
 		assertThat(resposta.getStatusCode()).isEqualTo(HttpStatus.CREATED);
 		assertThat(resposta.getBody().autor()).startsWith("bob-");
+	}
+
+	@Test
+	@DisplayName("recado com caractere nulo (U+0000) deve ser recusado com 400, sem chegar ao banco")
+	void caractereNuloRecusado() {
+		String token = novoUsuarioAutenticado("maria");
+
+		ResponseEntity<String> resposta = http.postForEntity("/recados",
+				new HttpEntity<>(Map.of("conteudo", "abc\u0000def"), json(token)), String.class);
+
+		assertThat(resposta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(resposta.getBody()).contains("conteudo");
+	}
+
+	@Test
+	@DisplayName("login com caractere nulo no username deve ser recusado com 400")
+	void loginComCaractereNulo() {
+		ResponseEntity<String> resposta = http.postForEntity("/login",
+				new HttpEntity<>(Map.of("username", "maria\u0000", "senha", "qualquer-senha"), json(null)), String.class);
+
+		assertThat(resposta.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 	}
 }
