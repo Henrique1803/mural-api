@@ -14,9 +14,10 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
-import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -25,7 +26,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import br.ufsc.mural.dto.LoginResponse;
 import br.ufsc.mural.dto.RecadoResponse;
@@ -39,12 +40,13 @@ import br.ufsc.mural.dto.RecadoResponse;
  * JWT é gerado a cada execução em um diretório temporário, de modo que nenhuma chave é versionada.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 abstract class AbstractIntegrationTest {
 
 	protected static final String ADMIN_USERNAME = "admin-it";
 	protected static final String ADMIN_SENHA = UUID.randomUUID().toString();
 
-	private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:15-alpine");
+	private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:15-alpine");
 	private static final Path DIRETORIO_CHAVES;
 
 	static {
