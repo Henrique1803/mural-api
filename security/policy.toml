@@ -1,0 +1,39 @@
+# Política de bloqueio do pipeline DevSecOps (lida por security/gate.py).
+#
+# Como o gate decide, em ordem:
+#   1. FALHA OPERACIONAL: alguma análise não produziu resultado válido (relatório ausente ou
+#      inválido, ferramenta com erro, cobertura abaixo do mínimo). Nunca equivale a "zero achados".
+#   2. BLOQUEADO: há achado com severidade em "bloquear" da sua categoria e sem exceção válida
+#      em security/exceptions.toml.
+#   3. APROVADO: caso contrário. Achados abaixo do limiar aparecem no resumo como aviso.
+#
+# Severidades normalizadas: CRITICAL, HIGH, MEDIUM, LOW, INFO (Semgrep: ERROR=HIGH, WARNING=MEDIUM, INFO=LOW).
+
+versao = 1
+
+[secrets]
+# Qualquer segredo no histórico bloqueia: credencial versionada deve ser revogada, não só apagada.
+bloquear = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+
+[sast]
+# Regras de severidade ERROR (injeção, criptografia quebrada etc.). WARNING vai para triagem.
+bloquear = ["CRITICAL", "HIGH"]
+
+[sca]
+# Vale para dependências de runtime e de build (as de build rodam no runner, com acesso ao código).
+# Vulnerabilidade sem versão corrigida também bloqueia: só passa com exceção justificada e com prazo.
+bloquear = ["CRITICAL", "HIGH"]
+
+[iac]
+bloquear = ["CRITICAL", "HIGH"]
+
+[cobertura]
+# Abaixo destes mínimos a análise é considerada inválida (falha operacional), e não "limpa".
+semgrep_arquivos_min = 20
+sbom_componentes_min = 20
+gitleaks_commits_min = 1
+iac_arquivos_min = 1
+
+[excecoes]
+# Prazo máximo de uma exceção, contado da criação.
+validade_maxima_dias = 60

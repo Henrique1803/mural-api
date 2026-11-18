@@ -1,0 +1,34 @@
+# Exceções à política de bloqueio (lidas por security/gate.py).
+#
+# Cada exceção vale para um achado específico (id + categoria + local) e precisa de todos os
+# campos abaixo. Exceção vencida deixa de valer e o achado volta a bloquear. Exceção que não
+# corresponde a nenhum achado é sinalizada no resumo para ser removida.
+#
+# Campos obrigatórios:
+#   id, categoria, local    -> qual achado (local = prefixo do local informado pela ferramenta)
+#   classificacao           -> falso-positivo | nao-aplicavel | risco-aceito
+#   justificativa           -> por que é aceitável no contexto desta aplicação
+#   risco_residual          -> o que continua exposto
+#   controles               -> controles compensatórios
+#   criada_em, expira_em    -> datas ISO (AAAA-MM-DD)
+#   revisar_quando          -> evento que antecipa a revisão
+
+[[excecao]]
+id = "CVE-2026-112366"
+categoria = "sca"
+local = "picomatch@"
+classificacao = "nao-aplicavel"
+justificativa = """
+ReDoS no casamento de padrões extglob do picomatch. O pacote só entra como dependência de build do \
+Vite (vite -> tinyglobby -> picomatch) e não faz parte do bundle servido ao navegador. Os padrões \
+glob avaliados vêm da configuração do próprio projeto, não de entrada de usuário. Não há versão \
+corrigida publicada (afeta todas as versões até 4.0.7, a mais recente)."""
+risco_residual = "Um padrão glob malicioso inserido na configuração do build poderia travar o build (negação de serviço do CI, sem impacto na aplicação em produção)."
+controles = [
+  "Alterações em vite.config.ts e package.json passam por revisão no repositório",
+  "npm ci --ignore-scripts no pipeline (scripts de dependências não executam)",
+  "Timeout nos jobs do pipeline limita o efeito de um build travado",
+]
+criada_em = "2026-11-18"
+expira_em = "2026-12-18"
+revisar_quando = "Publicação de versão corrigida do picomatch ou nova versão do Vite que troque a dependência"

@@ -230,7 +230,7 @@ jobs:
           path: relatorios
           merge-multiple: true
 
-      - name: Consolidar achados
+      - name: Aplicar política de bloqueio (security/policy.toml + exceptions.toml)
         env:
           RESULTADO_JOBS: ${{ toJSON(needs) }}
         run: python3 security/gate.py --relatorios relatorios --saida relatorios/achados.json
