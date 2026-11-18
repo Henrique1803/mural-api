@@ -47,7 +47,16 @@ curl -s -X POST http://127.0.0.1:8080/recados -H "Authorization: Bearer $TOKEN" 
 curl -s http://127.0.0.1:8080/recados -H "Authorization: Bearer $TOKEN"
 ```
 
-Testes unitários: `mvn test`.
+## Testes
+
+| Comando | O que roda |
+|---|---|
+| `mvn test` | Testes unitários e da camada web com matriz de autorização (`*Test.java`) |
+| `mvn verify` | Os anteriores + testes de integração (`*IntegrationTest.java`) com PostgreSQL real via Testcontainers; exige Docker |
+
+Os testes de integração sobem a aplicação completa contra um container `postgres:15-alpine` e cobrem o fluxo
+de ponta a ponta, autorização por objeto (BOLA), adulteração de JWT, unicidade no banco e cadastros concorrentes.
+As chaves JWT dos testes são geradas a cada execução; nenhuma chave é versionada.
 
 ## Decisões de segurança já presentes
 
