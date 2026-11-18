@@ -21,6 +21,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      simular_falha:
+        description: Simula uma falha operacional no DAST (demonstração de fail-closed)
+        type: choice
+        default: nenhuma
+        options:
+          - nenhuma
+          - alvo-inacessivel # ZAP aponta para uma porta sem serviço
+          - token-invalido # ZAP termina "sem alertas", mas a API recusa o token e nada é testado
 
 permissions:
   contents: read
@@ -31,6 +40,7 @@ concurrency:
 
 env:
   CYCLONEDX_MAVEN_VERSION: 2.9.3
+  ZAP_IMAGE: zaproxy/zap-stable@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af # 2.17.0
 
 jobs:
   build-test:
@@ -212,9 +222,89 @@ jobs:
           path: relatorios/
           if-no-files-found: ignore
 
+  dast:
+    name: DAST (OWASP ZAP) e imagens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Ambiente efêmero: compose padrão + ajustes de teste (OpenAPI ligada, token de 1 h, log de acesso)
+      COMPOSE_PROJECT_NAME: mural-dast
+      COMPOSE_FILE: docker-compose.yml:security/dast/compose.dast.yml
+      SIMULAR_FALHA: ${{ inputs.simular_falha || 'nenhuma' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Gerar chaves JWT e senhas do ambiente de teste
+        run: scripts/preparar-ambiente.sh
+
+      - name: Subir aplicação e banco
+        run: docker compose up -d --build --wait --wait-timeout 240
+
+      - name: Dados de teste e token do administrador
+        run: |
+          mkdir -p relatorios
+          token="$(scripts/ci/preparar-dast.sh relatorios)"
+          if [ "$SIMULAR_FALHA" = "token-invalido" ]; then
+            token="token-invalido-simulado"
+          fi
+          echo "::add-mask::$token"
+          echo "DAST_TOKEN=$token" >> "$GITHUB_ENV"
+          # A partir daqui, o log de acesso registra só as requisições do scan
+          docker compose logs --no-color app | grep -c 'ACESSO ' > relatorios/acessos-antes.txt || true
+
+      - name: Scan da API com ZAP (autenticado)
+        run: |
+          alvo="http://127.0.0.1:8080"
+          if [ "$SIMULAR_FALHA" = "alvo-inacessivel" ]; then
+            alvo="http://127.0.0.1:8081"
+          fi
+          mkdir -p relatorios/zap && chmod 777 relatorios/zap
+          # -I: alertas não derrubam o job (quem decide é o gate). Códigos 0-2 = scan concluído; 3+ = erro do ZAP.
+          set +e
+          docker run --rm --network host -v "$PWD/relatorios/zap:/zap/wrk:rw" \
+            -e ZAP_AUTH_HEADER=Authorization -e ZAP_AUTH_HEADER_VALUE="Bearer $DAST_TOKEN" \
+            "$ZAP_IMAGE" zap-api-scan.py -t "$alvo/v3/api-docs" -f openapi -J zap.json -r zap.html -I
+          codigo=$?
+          set -e
+          echo "$codigo" > relatorios/zap-exit.txt
+          if [ "$codigo" -gt 2 ]; then
+            echo "::error::ZAP não concluiu o scan (código $codigo)"
+            exit 1
+          fi
+
+      - name: Log de acesso da aplicação (prova de alcance)
+        if: always()
+        run: |
+          antes="$(cat relatorios/acessos-antes.txt 2>/dev/null || echo 0)"
+          docker compose logs --no-color app | grep -o 'ACESSO .*' | tail -n +"$((antes + 1))" > relatorios/acessos.log || true
+          wc -l < relatorios/acessos.log
+
+      - name: Instalar Trivy
+        run: scripts/ci/instalar-ferramenta.sh trivy
+
+      - name: Vulnerabilidades nas imagens da aplicação e do banco
+        run: |
+          for servico in app db; do
+            trivy image --scanners vuln --format json --exit-code 0 \
+              --output "relatorios/trivy-imagem-$servico.json" "$COMPOSE_PROJECT_NAME-$servico"
+          done
+
+      - name: Derrubar ambiente
+        if: always()
+        run: docker compose down -v
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: relatorio-dast
+          path: relatorios/
+          if-no-files-found: ignore
+
   security-gate:
     name: Security gate
-    needs: [build-test, secrets, sast, sca, iac]
+    needs: [build-test, secrets, sast, sca, iac, dast]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

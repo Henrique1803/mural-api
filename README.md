@@ -77,7 +77,8 @@ em pull requests e manualmente:
 | `secrets` | Gitleaks | Histórico git completo (todas as refs) |
 | `sast` | Semgrep | Código Java e TypeScript |
 | `sca` | Trivy | SBOM do backend e `package-lock.json` do front (separando dependências de desenvolvimento) |
-| `iac` | Trivy config | Dockerfile |
+| `iac` | Trivy config | Dockerfiles da aplicação e do banco |
+| `dast` | OWASP ZAP, Trivy | API em execução (scan autenticado a partir da especificação OpenAPI) e imagens Docker |
 | `security-gate` | [`security/gate.py`](security/gate.py) | Aplica a política de bloqueio e publica o resumo da execução |
 
 Os scanners não falham por encontrar problemas: só o `security-gate` decide, com base em
@@ -87,6 +88,27 @@ Relatório ausente ou inválido, job de análise com erro, cobertura abaixo do m
 tratado como **falha operacional** e reprova a execução (fail-closed).
 As ferramentas são instaladas em versão fixa com conferência de SHA-256
 ([`scripts/ci/instalar-ferramenta.sh`](scripts/ci/instalar-ferramenta.sh)) e as actions são fixadas por SHA.
+
+### DAST
+
+O job `dast` sobe a aplicação em um ambiente efêmero ([`security/dast/compose.dast.yml`](security/dast/compose.dast.yml):
+OpenAPI ligada, token válido por 1 h e log de acesso do Tomcat), cria dados de teste e um token de administrador
+([`scripts/ci/preparar-dast.sh`](scripts/ci/preparar-dast.sh)) e roda o `zap-api-scan` com o cabeçalho
+`Authorization: Bearer`. Chaves e senhas são geradas no próprio job.
+
+O alcance é comprovado pelo **log de acesso da aplicação**, não pelo relatório do ZAP: cada operação da
+especificação precisa receber requisições, e as protegidas precisam de respostas diferentes de 401/403.
+Se isso não acontecer, o gate registra falha operacional. Pela execução manual (`workflow_dispatch`) é possível
+simular dois cenários: `alvo-inacessivel` (o ZAP não alcança a API) e `token-invalido` (o ZAP termina sem
+alertas, mas a API recusou o token e nada foi testado).
+
+Limitações conhecidas:
+
+- O scan usa um único usuário (administrador). Ele não testa BOLA (*Broken Object Level Authorization*, falha de
+  autorização em nível de objeto), ou seja, se um usuário consegue agir sobre recados de outro. Isso é coberto
+  pelos testes de integração.
+- Endpoints sem parâmetros (`GET /usuarios`) recebem poucas requisições: o scan ativo varia parâmetros e corpo.
+- Falhas que dependem de tempo de resposta (como enumeração de usuários pelo tempo do login) não são avaliadas.
 
 ## Decisões de segurança já presentes
 

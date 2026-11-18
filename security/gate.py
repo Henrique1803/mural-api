@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tomllib
 from collections import Counter
@@ -26,15 +27,16 @@ from datetime import date
 from pathlib import Path
 
 SEVERIDADES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
-CATEGORIAS = ["secrets", "sast", "sca", "iac"]
+CATEGORIAS = ["secrets", "sast", "sca", "iac", "dast"]
 CLASSIFICACOES = {"falso-positivo", "nao-aplicavel", "risco-aceito"}
 CAMPOS_EXCECAO = [
     "id", "categoria", "local", "classificacao", "justificativa", "risco_residual",
     "controles", "criada_em", "expira_em", "revisar_quando",
 ]
 
-# Semgrep usa ERROR/WARNING/INFO; o mapeamento abaixo coloca tudo na mesma escala.
+# Semgrep usa ERROR/WARNING/INFO e o ZAP usa riskcode 3..0; o mapeamento coloca tudo na mesma escala.
 SEVERIDADE_SEMGREP = {"ERROR": "HIGH", "WARNING": "MEDIUM", "INFO": "LOW"}
+SEVERIDADE_ZAP = {"3": "HIGH", "2": "MEDIUM", "1": "LOW", "0": "INFO"}
 
 DIRETORIO_PADRAO = Path(__file__).resolve().parent
 
@@ -66,6 +68,7 @@ class Analise:
     quantidade: int | None = None
     minimo: int | None = None
     problema: str | None = None
+    detalhes: list = field(default_factory=list)  # DAST: alcance por operação
 
 
 @dataclass
@@ -88,7 +91,7 @@ def carregar_json(caminho: Path):
 # ----------------------------------------------------------------------------- leitores
 
 
-def ler_gitleaks(dados, analise: Analise, dir_relatorios: Path) -> list[Achado]:
+def ler_gitleaks(dados, analise: Analise, dir_relatorios: Path, _politica: dict) -> list[Achado]:
     if not isinstance(dados, list):
         raise ValueError("formato inesperado: esperava uma lista")
     commits = dir_relatorios / "gitleaks-commits.txt"
@@ -108,7 +111,7 @@ def ler_gitleaks(dados, analise: Analise, dir_relatorios: Path) -> list[Achado]:
     ]
 
 
-def ler_semgrep(dados, analise: Analise, _dir: Path) -> list[Achado]:
+def ler_semgrep(dados, analise: Analise, _dir: Path, _politica: dict) -> list[Achado]:
     escaneados = dados.get("paths", {}).get("scanned", [])
     erros = dados.get("errors", [])
     analise.quantidade = len(escaneados)
@@ -157,14 +160,14 @@ def ler_trivy_vuln(dados, analise: Analise, _dir: Path, origem: str) -> list[Ach
     return achados
 
 
-def ler_sbom(dados, analise: Analise, _dir: Path) -> list[Achado]:
+def ler_sbom(dados, analise: Analise, _dir: Path, _politica: dict) -> list[Achado]:
     componentes = dados.get("components", [])
     analise.quantidade = len(componentes)
     analise.cobertura = f"{len(componentes)} componentes (CycloneDX {dados.get('specVersion')})"
     return []
 
 
-def ler_trivy_iac(dados, analise: Analise, _dir: Path) -> list[Achado]:
+def ler_trivy_iac(dados, analise: Analise, _dir: Path, _politica: dict) -> list[Achado]:
     achados = []
     alvos = []
     for resultado in dados.get("Results", []) or []:
@@ -188,14 +191,97 @@ def ler_trivy_iac(dados, analise: Analise, _dir: Path) -> list[Achado]:
     return achados
 
 
-# relatório esperado -> (categoria, ferramenta, leitor, chave do mínimo de cobertura)
+def operacoes_openapi(especificacao: dict) -> list[tuple[str, str, re.Pattern]]:
+    """(MÉTODO, caminho, regex) para cada operação da especificação OpenAPI."""
+    metodos = {"get", "post", "put", "patch", "delete"}
+    operacoes = []
+    for caminho, itens in (especificacao.get("paths") or {}).items():
+        regex = re.compile("^" + re.sub(r"\\{[^/]+?\\}", "[^/]+", re.escape(caminho)) + "$")
+        operacoes += [(m.upper(), caminho, regex) for m in itens if m in metodos]
+    return operacoes
+
+
+def ler_zap(dados, analise: Analise, dir_relatorios: Path, politica: dict) -> list[Achado]:
+    """Alertas do ZAP + prova de alcance a partir do log de acesso da própria aplicação."""
+    achados = []
+    for site in dados.get("site", []) or []:
+        for alerta in site.get("alerts", []) or []:
+            instancias = alerta.get("instances") or [{}]
+            primeira = instancias[0]
+            achados.append(
+                Achado(
+                    categoria="dast",
+                    ferramenta="owasp zap",
+                    id=str(alerta.get("alertRef") or alerta.get("pluginid", "?")),
+                    severidade=SEVERIDADE_ZAP.get(str(alerta.get("riskcode")), "INFO"),
+                    severidade_original=alerta.get("riskdesc"),
+                    titulo=f"{alerta.get('alert', '')} ({alerta.get('count', len(instancias))} ocorrência(s))"[:160],
+                    local=f"{primeira.get('method', '?')} {primeira.get('uri', '?')}",
+                )
+            )
+
+    # Alcance: cada operação da especificação precisa aparecer no log de acesso, e as que exigem
+    # token precisam de ao menos uma resposta diferente de 401/403 (prova de que o scan estava autenticado).
+    especificacao = dir_relatorios / "openapi.json"
+    log = dir_relatorios / "acessos.log"
+    if not especificacao.exists() or not log.exists():
+        analise.problema = "sem openapi.json ou acessos.log: não há como provar o alcance do scan"
+        return achados
+    operacoes = operacoes_openapi(carregar_json(especificacao))
+    publicas = set(politica.get("dast", {}).get("publicas", []))
+    contagem = {f"{m} {c}": {"requisicoes": 0, "autenticadas": 0, "sucesso": 0} for m, c, _ in operacoes}
+    total = 0
+    for linha in log.read_text(encoding="utf-8").splitlines():
+        partes = linha.split()
+        if len(partes) < 4 or partes[0] != "ACESSO":
+            continue
+        metodo, caminho, status = partes[1], partes[2], partes[3]
+        for m, c, regex in operacoes:
+            if m == metodo and regex.match(caminho):
+                total += 1
+                item = contagem[f"{m} {c}"]
+                item["requisicoes"] += 1
+                item["autenticadas"] += status not in ("401", "403")
+                item["sucesso"] += status.startswith("2")
+                break
+
+    sem_alcance, sem_autenticacao = [], []
+    for operacao, item in contagem.items():
+        publica = operacao in publicas
+        analise.detalhes.append({"operacao": operacao, "publica": publica, **item})
+        if item["requisicoes"] == 0:
+            sem_alcance.append(operacao)
+        elif not publica and item["autenticadas"] == 0:
+            sem_autenticacao.append(operacao)
+
+    alcancadas = len(contagem) - len(sem_alcance)
+    analise.quantidade = alcancadas
+    analise.cobertura = f"{alcancadas}/{len(contagem)} operações alcançadas, {total} requisições"
+    problemas = []
+    if sem_alcance:
+        problemas.append(f"não alcançadas: {', '.join(sem_alcance)}")
+    if sem_autenticacao:
+        problemas.append(f"só 401/403 (scan não autenticado): {', '.join(sem_autenticacao)}")
+    if problemas:
+        analise.problema = "; ".join(problemas)
+    return achados
+
+
+def trivy(origem: str):
+    return lambda d, a, p, pol: ler_trivy_vuln(d, a, p, origem)
+
+
+# relatório esperado -> (categoria, ferramenta, leitor, chave do mínimo de cobertura, job que o produz)
 ESPERADOS = {
-    "gitleaks.json": ("secrets", "gitleaks", ler_gitleaks, "gitleaks_commits_min"),
-    "semgrep.json": ("sast", "semgrep", ler_semgrep, "semgrep_arquivos_min"),
-    "sbom-backend.json": ("sca", "cyclonedx (SBOM backend)", ler_sbom, "sbom_componentes_min"),
-    "trivy-sca-backend.json": ("sca", "trivy (backend)", lambda d, a, p: ler_trivy_vuln(d, a, p, "backend"), None),
-    "trivy-sca-frontend.json": ("sca", "trivy (frontend)", lambda d, a, p: ler_trivy_vuln(d, a, p, "frontend"), None),
-    "trivy-iac.json": ("iac", "trivy config", ler_trivy_iac, "iac_arquivos_min"),
+    "gitleaks.json": ("secrets", "gitleaks", ler_gitleaks, "gitleaks_commits_min", "secrets"),
+    "semgrep.json": ("sast", "semgrep", ler_semgrep, "semgrep_arquivos_min", "sast"),
+    "sbom-backend.json": ("sca", "cyclonedx (SBOM backend)", ler_sbom, "sbom_componentes_min", "sca"),
+    "trivy-sca-backend.json": ("sca", "trivy (backend)", trivy("backend"), None, "sca"),
+    "trivy-sca-frontend.json": ("sca", "trivy (frontend)", trivy("frontend"), None, "sca"),
+    "trivy-imagem-app.json": ("sca", "trivy (imagem app)", trivy("imagem app"), None, "dast"),
+    "trivy-imagem-db.json": ("sca", "trivy (imagem db)", trivy("imagem db"), None, "dast"),
+    "trivy-iac.json": ("iac", "trivy config", ler_trivy_iac, "iac_arquivos_min", "iac"),
+    "zap/zap.json": ("dast", "owasp zap", ler_zap, "dast_operacoes_min", "dast"),
 }
 
 
@@ -275,7 +361,7 @@ def avaliar(dir_relatorios: Path, resultado_jobs: dict, politica: dict) -> tuple
     minimos = politica.get("cobertura", {})
     analises: list[Analise] = []
     achados: list[Achado] = []
-    for nome, (categoria, ferramenta, leitor, chave_minimo) in ESPERADOS.items():
+    for nome, (categoria, ferramenta, leitor, chave_minimo, job_origem) in ESPERADOS.items():
         analise = Analise(categoria=categoria, ferramenta=ferramenta, relatorio=nome)
         analise.minimo = minimos.get(chave_minimo) if chave_minimo else None
         analises.append(analise)
@@ -284,14 +370,14 @@ def avaliar(dir_relatorios: Path, resultado_jobs: dict, politica: dict) -> tuple
             analise.problema = "relatório ausente"
             continue
         try:
-            achados.extend(leitor(carregar_json(caminho), analise, dir_relatorios))
+            achados.extend(leitor(carregar_json(caminho), analise, dir_relatorios, politica))
         except (json.JSONDecodeError, ValueError, AttributeError, TypeError) as erro:
             analise.problema = f"relatório inválido ({erro.__class__.__name__}: {erro})"
             continue
-        job = resultado_jobs.get(categoria, {}).get("result")
+        job = resultado_jobs.get(job_origem, {}).get("result")
         if job and job != "success":
-            analise.problema = f"job '{categoria}' terminou como '{job}'"
-        elif analise.minimo is not None and (analise.quantidade or 0) < analise.minimo:
+            analise.problema = f"job '{job_origem}' terminou como '{job}'"
+        elif analise.problema is None and analise.minimo is not None and (analise.quantidade or 0) < analise.minimo:
             analise.problema = f"cobertura abaixo do mínimo ({analise.quantidade or 0} < {analise.minimo})"
         analise.valida = analise.problema is None
     return analises, achados
@@ -348,6 +434,20 @@ def resumo_markdown(
     for a in analises:
         situacao = "válida" if a.valida else f"**{a.problema}**"
         linhas.append(f"| {a.categoria} | {a.ferramenta} | {situacao} | {a.cobertura} | {a.minimo if a.minimo is not None else '-'} |")
+
+    dast = next((a for a in analises if a.categoria == "dast" and a.detalhes), None)
+    if dast:
+        linhas += [
+            "",
+            "### Alcance do DAST (log de acesso da aplicação)",
+            "",
+            "| Operação | Pública | Requisições | Não 401/403 | 2xx |",
+            "|---|---|---|---|---|",
+        ]
+        for d in dast.detalhes:
+            linhas.append(
+                f"| `{d['operacao']}` | {'sim' if d['publica'] else 'não'} | {d['requisicoes']} | {d['autenticadas']} | {d['sucesso']} |"
+            )
 
     linhas += ["", "### Achados por severidade", ""] + tabela_severidades(achados)
     linhas += [

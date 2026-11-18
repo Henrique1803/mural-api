@@ -7,7 +7,8 @@
 #      em security/exceptions.toml.
 #   3. APROVADO: caso contrário. Achados abaixo do limiar aparecem no resumo como aviso.
 #
-# Severidades normalizadas: CRITICAL, HIGH, MEDIUM, LOW, INFO (Semgrep: ERROR=HIGH, WARNING=MEDIUM, INFO=LOW).
+# Severidades normalizadas: CRITICAL, HIGH, MEDIUM, LOW, INFO
+# (Semgrep: ERROR=HIGH, WARNING=MEDIUM, INFO=LOW; ZAP: High=HIGH, Medium=MEDIUM, Low=LOW, Informational=INFO).
 
 versao = 1
 
@@ -27,12 +28,21 @@ bloquear = ["CRITICAL", "HIGH"]
 [iac]
 bloquear = ["CRITICAL", "HIGH"]
 
+[dast]
+# Alertas High do ZAP bloqueiam; Medium e abaixo vão para triagem no resumo.
+bloquear = ["CRITICAL", "HIGH"]
+# Operações que não exigem token. As demais precisam de ao menos uma resposta diferente de 401/403
+# no log de acesso da aplicação; caso contrário o scan não estava autenticado (falha operacional).
+publicas = ["POST /login", "POST /usuarios"]
+
 [cobertura]
 # Abaixo destes mínimos a análise é considerada inválida (falha operacional), e não "limpa".
 semgrep_arquivos_min = 20
 sbom_componentes_min = 20
 gitleaks_commits_min = 1
 iac_arquivos_min = 1
+# Operações da especificação OpenAPI que o ZAP precisa alcançar (todas: 7)
+dast_operacoes_min = 7
 
 [excecoes]
 # Prazo máximo de uma exceção, contado da criação.
