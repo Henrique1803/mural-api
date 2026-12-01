@@ -3,9 +3,6 @@
 API REST de um mural de recados: usuários se cadastram, fazem login (JWT) e publicam recados curtos.
 O autor de um recado (ou um administrador) pode removê-lo.
 
-Aplicação-alvo do trabalho prático de **INE5429 — Segurança em Computação (UFSC)**, sobre
-implementação e análise crítica de um pipeline DevSecOps.
-
 ## Tecnologias
 
 - Java 17, Spring Boot 4.1 (Web MVC, Security, OAuth2 Resource Server, Data JPA, Validation, Actuator)
